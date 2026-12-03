@@ -1,0 +1,20 @@
+data:
+  task_config: configs/datasets/fev_pilot.yaml
+  context_length: 2048
+  max_windows: 5
+  max_series_per_window: 0
+
+models:
+  - last_value
+  - seasonal_naive
+  - tirex2
+  - timesfm3
+  - chronos2
+
+inference:
+  device: cuda
+  batch_size: 4
+  seed: 42
+
+output:
+  directory: outputs/baseline_pilot

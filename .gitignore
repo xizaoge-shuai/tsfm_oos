@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+build/
+dist/
+.venv/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Data, models and caches
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+data/splits/*
+!data/splits/.gitkeep
+checkpoints/
+models/
+.cache/
+.cache_huggingface/
+*.safetensors
+*.ckpt
+*.pth
+*.pt
+
+# Experiment outputs
+outputs/*
+!outputs/.gitkeep
+logs/*
+!logs/.gitkeep
+reports/*
+!reports/.gitkeep
+!reports/figures/
+reports/figures/*
+!reports/figures/.gitkeep
+
+# OS/editor
+.DS_Store
+.vscode/
+.idea/

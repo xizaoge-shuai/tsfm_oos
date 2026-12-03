@@ -1,0 +1,26 @@
+tasks:
+  - dataset_path: autogluon/fev_datasets
+    dataset_config: ETT_15T
+    task_name: ETT_15T
+    horizon: 96
+    num_windows: 5
+    seasonality: 96
+    target: [HUFL, HULL, MUFL, MULL, LUFL, LULL, OT]
+    static_columns: []
+
+  - dataset_path: autogluon/fev_datasets
+    dataset_config: epf_np
+    task_name: epf_np
+    horizon: 24
+    num_windows: 5
+    seasonality: 24
+    known_dynamic_columns: [Grid load forecast, Wind power forecast]
+    static_columns: []
+
+  - dataset_path: autogluon/fev_datasets
+    dataset_config: hospital_admissions_1W
+    task_name: hospital_admissions_1W
+    horizon: 13
+    num_windows: 5
+    seasonality: 1
+    static_columns: []
