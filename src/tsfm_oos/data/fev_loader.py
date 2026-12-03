@@ -35,12 +35,32 @@ def _float_array(value: Any) -> np.ndarray:
 def _clean_context(values: np.ndarray) -> np.ndarray | None:
     values = np.asarray(values, dtype=np.float64).reshape(-1)
     valid = np.isfinite(values)
+
     if not valid.any():
         return None
+
     if not valid.all():
         idx = np.arange(values.size)
         values = np.interp(idx, idx[valid], values[valid])
+
     return values.astype(np.float32)
+
+
+def _cutoff_index(timestamps, cutoff) -> int:
+    """Use the same cutoff semantics as FEV."""
+    if isinstance(cutoff, (int, np.integer)):
+        index = int(cutoff)
+        if index < 0:
+            index += len(timestamps)
+        return int(np.clip(index, 0, len(timestamps)))
+
+    ts = pd.to_datetime(timestamps).to_numpy(
+        dtype="datetime64[ns]"
+    )
+    cutoff_ts = np.datetime64(
+        pd.Timestamp(cutoff).to_datetime64(), "ns"
+    )
+    return int(np.searchsorted(ts, cutoff_ts, side="right"))
 
 
 def load_fev_task_windows(
@@ -49,65 +69,107 @@ def load_fev_task_windows(
     context_length: int = 2048,
     max_series_per_window: int = 0,
 ) -> list[TaskWindow]:
-    """Load FEV evaluation windows and flatten target channels to univariate series."""
+
     import fev
 
     cfg = dict(task_config)
     task = fev.Task(**cfg)
 
-    dataset_name = str(cfg.get("task_name") or cfg.get("dataset_config") or "dataset")
+    dataset_name = str(
+        cfg.get("task_name")
+        or cfg.get("dataset_config")
+        or "dataset"
+    )
+
     target_cfg = cfg.get("target", "target")
-    target_columns = target_cfg if isinstance(target_cfg, list) else [target_cfg]
+    target_columns = (
+        target_cfg if isinstance(target_cfg, list)
+        else [target_cfg]
+    )
+
     id_column = cfg.get("id_column", "id")
     timestamp_column = cfg.get("timestamp_column", "timestamp")
     seasonality = int(cfg.get("seasonality", 1))
-    horizon = int(cfg["horizon"])
+    min_context_length = int(cfg.get("min_context_length", 1))
 
-    windows = task.iter_windows()
+    # Load original, unsliced sequences.
+    full_dataset = task.load_full_dataset()
+
     output: list[TaskWindow] = []
 
-    for window_idx, window in enumerate(windows):
+    for window_idx, window in enumerate(task.iter_windows()):
+
         if max_windows > 0 and window_idx >= max_windows:
             break
 
-        past_data, _future_known = window.get_input_data()
-        ground_truth = window.get_ground_truth()
-
-        past_df = past_data.to_pandas()
-        truth_df = ground_truth.to_pandas()
-        truth_by_id = {
-            str(row[id_column]): row
-            for _, row in truth_df.iterrows()
-        }
+        cutoff = window.cutoff
+        horizon = int(window.horizon)
 
         records: list[SeriesRecord] = []
-        for _, past_row in past_df.iterrows():
-            item_id = str(past_row[id_column])
-            truth_row = truth_by_id.get(item_id)
-            if truth_row is None:
+
+        for row in full_dataset:
+
+            item_id = str(row[id_column])
+
+            timestamps_full = pd.to_datetime(
+                np.asarray(row[timestamp_column])
+            ).to_numpy(dtype="datetime64[ns]")
+
+            cutoff_idx = _cutoff_index(
+                timestamps_full, cutoff
+            )
+
+            future_end = cutoff_idx + horizon
+
+            if (
+                cutoff_idx < min_context_length
+                or future_end > len(timestamps_full)
+            ):
                 continue
 
-            timestamps = pd.to_datetime(
-                np.asarray(past_row[timestamp_column])
-            ).to_numpy()
+            context_start = (
+                max(0, cutoff_idx - context_length)
+                if context_length > 0
+                else 0
+            )
+
+            timestamps = timestamps_full[
+                context_start:cutoff_idx
+            ]
+
             for target_name in target_columns:
-                if target_name not in past_row or target_name not in truth_row:
+
+                if target_name not in row:
                     continue
 
-                context = _clean_context(_float_array(past_row[target_name]))
-                truth = _float_array(truth_row[target_name]).astype(np.float32)
+                values_full = _float_array(row[target_name])
+
+                if len(values_full) != len(timestamps_full):
+                    raise ValueError(
+                        f"Original FEV sequence mismatch: "
+                        f"{item_id}/{target_name}, "
+                        f"timestamps={len(timestamps_full)}, "
+                        f"target={len(values_full)}"
+                    )
+
+                context_raw = values_full[
+                    context_start:cutoff_idx
+                ]
+
+                truth = values_full[
+                    cutoff_idx:future_end
+                ].astype(np.float32)
+
+                context = _clean_context(context_raw)
+
                 if context is None or context.size < 8:
                     continue
 
                 if timestamps.size != context.size:
                     raise ValueError(
-                        f"Timestamp/target length mismatch for {item_id}/{target_name}: "
-                        f"{timestamps.size} vs {context.size}"
+                        f"Aligned context mismatch: "
+                        f"{item_id}/{target_name}"
                     )
-
-                if context_length > 0 and context.size > context_length:
-                    context = context[-context_length:]
-                    timestamps = timestamps[-context_length:]
 
                 records.append(
                     SeriesRecord(
@@ -123,6 +185,7 @@ def load_fev_task_windows(
                 )
 
         records.sort(key=lambda r: r.series_id)
+
         if max_series_per_window > 0:
             records = records[:max_series_per_window]
 
