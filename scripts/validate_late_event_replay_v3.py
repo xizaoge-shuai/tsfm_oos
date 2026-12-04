@@ -4,6 +4,7 @@ import argparse
 import csv
 import gc
 import hashlib
+import heapq
 import io
 import json
 import platform
@@ -300,6 +301,38 @@ def make_arrival_order(n, late_ids, delay_depth):
     )
 
 
+def watermark_order(arrival_order, delay_depth):
+    pending = []
+    max_seen = -1
+    emitted = []
+    release_positions = {}
+    arrival_positions = {
+        event_id: position
+        for position, event_id in enumerate(arrival_order)
+    }
+
+    for position, event_id in enumerate(arrival_order):
+        heapq.heappush(pending, event_id)
+        max_seen = max(max_seen, event_id)
+        watermark = max_seen - delay_depth
+
+        while pending and pending[0] <= watermark:
+            ready = heapq.heappop(pending)
+            emitted.append(ready)
+            release_positions[ready] = position
+
+    while pending:
+        ready = heapq.heappop(pending)
+        emitted.append(ready)
+        release_positions[ready] = len(arrival_order) - 1
+
+    waits = [
+        release_positions[event_id] - arrival_positions[event_id]
+        for event_id in range(len(arrival_order))
+    ]
+    return emitted, waits
+
+
 def make_late_ids(n, warmup, late_rate, delay_depth, seed, record_key):
     eligible = np.arange(warmup, n - delay_depth, dtype=np.int64)
     if eligible.size == 0:
@@ -347,7 +380,8 @@ FIELDS = [
     "speedup_vs_full_replay", "checkpoint_size_bytes",
     "checkpoint_storage_bytes", "checkpoint_capture_seconds",
     "max_hidden_abs_diff", "max_prediction_abs_diff",
-    "max_state_abs_diff", "peak_gpu_memory_gib",
+    "max_state_abs_diff", "buffer_wait_mean", "buffer_wait_p95",
+    "buffer_wait_max", "peak_gpu_memory_gib",
 ]
 
 
@@ -722,6 +756,61 @@ def main():
                                         "max_state_abs_diff": state_diff(
                                             b2_states, oracle_states
                                         ),
+                                    })
+
+                                    # Watermark buffer: delay emission until
+                                    # the bounded-lateness window is safe. This
+                                    # avoids replay but adds event-time waiting.
+                                    buffered_order, buffer_waits = watermark_order(
+                                        arrival_order, delay_depth
+                                    )
+                                    if buffered_order != list(range(n)):
+                                        raise RuntimeError(
+                                            "Watermark buffer failed to restore chronological order."
+                                        )
+
+                                    def run_watermark():
+                                        hidden, states = run_order(
+                                            tokens, model, group, mask,
+                                            buffered_order,
+                                        )
+                                        return hidden, states, decode(
+                                            model, hidden, loc_scale
+                                        )
+
+                                    (wm_hidden, wm_states, wm_q), wm_seconds = (
+                                        timed_run(run_watermark)
+                                    )
+                                    emit({
+                                        **common,
+                                        "method": "watermark_buffer",
+                                        "checkpoint_interval": 0,
+                                        "n_dropped": 0,
+                                        "replayed_patches": n,
+                                        **score_predictions(
+                                            wm_q, buffered_order, targets,
+                                            levels, args.warmup_patches,
+                                        ),
+                                        "recovery_seconds": wm_seconds,
+                                        "speedup_vs_full_replay": (
+                                            full_replay_seconds / wm_seconds
+                                            if wm_seconds > 0 else float("nan")
+                                        ),
+                                        "checkpoint_size_bytes": 0,
+                                        "checkpoint_storage_bytes": 0,
+                                        "checkpoint_capture_seconds": 0.0,
+                                        "max_hidden_abs_diff": aligned_hidden_diff(
+                                            wm_hidden, buffered_order, oracle_hidden
+                                        ),
+                                        "max_prediction_abs_diff": aligned_prediction_diff(
+                                            wm_q, buffered_order, oracle_q
+                                        ),
+                                        "max_state_abs_diff": state_diff(
+                                            wm_states, oracle_states
+                                        ),
+                                        "buffer_wait_mean": float(np.mean(buffer_waits)),
+                                        "buffer_wait_p95": float(np.quantile(buffer_waits, 0.95)),
+                                        "buffer_wait_max": int(max(buffer_waits)),
                                     })
 
                                     # Checkpoint replay: restore the latest
