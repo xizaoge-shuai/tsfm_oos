@@ -1,0 +1,118 @@
+[INFO] HF_HOME=/home/ubuntu/.cache/huggingface
+[INFO] CUDA_VISIBLE_DEVICES=0
+[INFO] Output=outputs/classical_chrono_3datasets_20261204_151937
+
+[DATA] Loading task: ETT_15T
+[DATA] ETT_15T | window=0 | horizon=96 | series=14
+[DATA] ETT_15T | window=1 | horizon=96 | series=14
+[DATA] ETT_15T | window=2 | horizon=96 | series=14
+[DATA] ETT_15T | window=3 | horizon=96 | series=14
+[DATA] ETT_15T | window=4 | horizon=96 | series=14
+
+[DATA] Loading task: epf_np
+[DATA] epf_np | window=0 | horizon=24 | series=1
+[DATA] epf_np | window=1 | horizon=24 | series=1
+[DATA] epf_np | window=2 | horizon=24 | series=1
+[DATA] epf_np | window=3 | horizon=24 | series=1
+[DATA] epf_np | window=4 | horizon=24 | series=1
+
+[DATA] Loading task: hospital_admissions_1W
+[DATA] hospital_admissions_1W | window=0 | horizon=13 | series=8
+[DATA] hospital_admissions_1W | window=1 | horizon=13 | series=8
+[DATA] hospital_admissions_1W | window=2 | horizon=13 | series=8
+[DATA] hospital_admissions_1W | window=3 | horizon=13 | series=8
+[DATA] hospital_admissions_1W | window=4 | horizon=13 | series=8
+
+========================================================================
+[MODEL] last_value
+========================================================================
+[MODEL] Loaded in 0.00s
+[RUN] last_value | ETT_15T | window=0 | series=14 | horizon=96
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] last_value | ETT_15T | window=1 | series=14 | horizon=96
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] last_value | ETT_15T | window=2 | series=14 | horizon=96
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] last_value | ETT_15T | window=3 | series=14 | horizon=96
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] last_value | ETT_15T | window=4 | series=14 | horizon=96
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] last_value | epf_np | window=0 | series=1 | horizon=24
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] last_value | epf_np | window=1 | series=1 | horizon=24
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] last_value | epf_np | window=2 | series=1 | horizon=24
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] last_value | epf_np | window=3 | series=1 | horizon=24
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] last_value | epf_np | window=4 | series=1 | horizon=24
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] last_value | hospital_admissions_1W | window=0 | series=8 | horizon=13
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] last_value | hospital_admissions_1W | window=1 | series=8 | horizon=13
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] last_value | hospital_admissions_1W | window=2 | series=8 | horizon=13
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] last_value | hospital_admissions_1W | window=3 | series=8 | horizon=13
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] last_value | hospital_admissions_1W | window=4 | series=8 | horizon=13
+[DONE] elapsed=0.00s; 0.0000s/series
+[MODEL DONE] last_value; peak GPU allocation 0.000 GiB
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/classical_chrono_3datasets_20261204_151937/metrics.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/classical_chrono_3datasets_20261204_151937/summary.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/classical_chrono_3datasets_20261204_151937/predictions.parquet
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/classical_chrono_3datasets_20261204_151937/run_manifest.json
+
+========================================================================
+[MODEL] seasonal_naive
+========================================================================
+[MODEL] Loaded in 0.00s
+[RUN] seasonal_naive | ETT_15T | window=0 | series=14 | horizon=96
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] seasonal_naive | ETT_15T | window=1 | series=14 | horizon=96
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] seasonal_naive | ETT_15T | window=2 | series=14 | horizon=96
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] seasonal_naive | ETT_15T | window=3 | series=14 | horizon=96
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] seasonal_naive | ETT_15T | window=4 | series=14 | horizon=96
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] seasonal_naive | epf_np | window=0 | series=1 | horizon=24
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] seasonal_naive | epf_np | window=1 | series=1 | horizon=24
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] seasonal_naive | epf_np | window=2 | series=1 | horizon=24
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] seasonal_naive | epf_np | window=3 | series=1 | horizon=24
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] seasonal_naive | epf_np | window=4 | series=1 | horizon=24
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] seasonal_naive | hospital_admissions_1W | window=0 | series=8 | horizon=13
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] seasonal_naive | hospital_admissions_1W | window=1 | series=8 | horizon=13
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] seasonal_naive | hospital_admissions_1W | window=2 | series=8 | horizon=13
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] seasonal_naive | hospital_admissions_1W | window=3 | series=8 | horizon=13
+[DONE] elapsed=0.00s; 0.0000s/series
+[RUN] seasonal_naive | hospital_admissions_1W | window=4 | series=8 | horizon=13
+[DONE] elapsed=0.00s; 0.0000s/series
+[MODEL DONE] seasonal_naive; peak GPU allocation 0.000 GiB
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/classical_chrono_3datasets_20261204_151937/metrics.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/classical_chrono_3datasets_20261204_151937/summary.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/classical_chrono_3datasets_20261204_151937/predictions.parquet
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/classical_chrono_3datasets_20261204_151937/run_manifest.json
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/classical_chrono_3datasets_20261204_151937/metrics.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/classical_chrono_3datasets_20261204_151937/summary.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/classical_chrono_3datasets_20261204_151937/predictions.parquet
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/classical_chrono_3datasets_20261204_151937/run_manifest.json
+
+========== BASELINE SUMMARY ==========
+         model                dataset  mae_mean  mae_std  rmse_mean  rmse_std  mase_mean  mase_std  smape_mean  smape_std  wape_mean  wape_std  mean_pinball_10_50_90_mean  mean_pinball_10_50_90_std  wql_10_50_90_mean  wql_10_50_90_std  coverage_80_mean  coverage_80_std  interval_width_80_mean  interval_width_80_std  inference_seconds_per_series_mean  inference_seconds_per_series_std
+    last_value                ETT_15T  2.466451 2.193285   3.061607  2.800106   1.473183  0.660238    0.341306   0.300029   0.300591  0.240987                    1.233225                   1.096643           0.300591          0.240987          0.016071         0.027052                     0.0                    0.0                           0.000006                      3.172106e-06
+    last_value                 epf_np  3.491250 1.313713   4.238539  1.399345   0.879126  0.314331    0.067191   0.025265   0.066438  0.024399                    1.745625                   0.656857           0.066438          0.024399          0.000000         0.000000                     0.0                    0.0                           0.000015                      1.845089e-06
+    last_value hospital_admissions_1W 13.117308 5.154979  15.431679  5.306745   1.080086  0.435280    0.315303   0.111569   0.315528  0.129133                    6.558654                   2.577490           0.315528          0.129133          0.023077         0.039723                     0.0                    0.0                           0.000004                      1.718295e-07
+seasonal_naive                ETT_15T  1.883739 1.684145   2.409099  2.153616   1.033383  0.369971    0.241690   0.205218   0.206242  0.171748                    0.941870                   0.842073           0.206242          0.171748          0.021726         0.029609                     0.0                    0.0                           0.000006                      9.356232e-07
+seasonal_naive                 epf_np  1.933917 0.508441   2.508114  0.877157   0.492703  0.139387    0.036469   0.009767   0.037088  0.010423                    0.966959                   0.254220           0.037088          0.010423          0.008333         0.018634                     0.0                    0.0                           0.000019                      2.665689e-06
+seasonal_naive hospital_admissions_1W 13.117308 5.154979  15.431679  5.306745   1.080086  0.435280    0.315303   0.111569   0.315528  0.129133                    6.558654                   2.577490           0.315528          0.129133          0.023077         0.039723                     0.0                    0.0                           0.000008                      2.592758e-07
+Output directory: /home/ubuntu/jzhgg/tsfm_oos_research/outputs/classical_chrono_3datasets_20261204_151937
