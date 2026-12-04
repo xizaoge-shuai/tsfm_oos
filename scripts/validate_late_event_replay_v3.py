@@ -685,6 +685,10 @@ def main():
                                         "checkpoint_interval": 0,
                                         "n_dropped": 0,
                                         "replayed_patches": n,
+                                        **score_predictions(
+                                            b1_q, arrival_order, targets, levels,
+                                            args.warmup_patches,
+                                        ),
                                         "recovery_seconds": b1_seconds,
                                         "speedup_vs_full_replay": (
                                             full_replay_seconds / b1_seconds
