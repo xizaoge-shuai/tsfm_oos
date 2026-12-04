@@ -1,0 +1,75 @@
+[INFO] HF_HOME=/home/ubuntu/.cache/huggingface
+[INFO] CUDA_VISIBLE_DEVICES=0
+[INFO] Output=outputs/timesfm3_chrono_3datasets_20261204_144505
+
+[DATA] Loading task: ETT_15T
+[DATA] ETT_15T | window=0 | horizon=96 | series=14
+[DATA] ETT_15T | window=1 | horizon=96 | series=14
+[DATA] ETT_15T | window=2 | horizon=96 | series=14
+[DATA] ETT_15T | window=3 | horizon=96 | series=14
+[DATA] ETT_15T | window=4 | horizon=96 | series=14
+
+[DATA] Loading task: epf_np
+[DATA] epf_np | window=0 | horizon=24 | series=1
+[DATA] epf_np | window=1 | horizon=24 | series=1
+[DATA] epf_np | window=2 | horizon=24 | series=1
+[DATA] epf_np | window=3 | horizon=24 | series=1
+[DATA] epf_np | window=4 | horizon=24 | series=1
+
+[DATA] Loading task: hospital_admissions_1W
+[DATA] hospital_admissions_1W | window=0 | horizon=13 | series=8
+[DATA] hospital_admissions_1W | window=1 | horizon=13 | series=8
+[DATA] hospital_admissions_1W | window=2 | horizon=13 | series=8
+[DATA] hospital_admissions_1W | window=3 | horizon=13 | series=8
+[DATA] hospital_admissions_1W | window=4 | horizon=13 | series=8
+
+========================================================================
+[MODEL] timesfm3
+========================================================================
+[MODEL] Loaded in 3.81s
+[RUN] timesfm3 | ETT_15T | window=0 | series=14 | horizon=96
+[DONE] elapsed=0.78s; 0.0555s/series
+[RUN] timesfm3 | ETT_15T | window=1 | series=14 | horizon=96
+[DONE] elapsed=0.62s; 0.0444s/series
+[RUN] timesfm3 | ETT_15T | window=2 | series=14 | horizon=96
+[DONE] elapsed=0.62s; 0.0442s/series
+[RUN] timesfm3 | ETT_15T | window=3 | series=14 | horizon=96
+[DONE] elapsed=0.66s; 0.0469s/series
+[RUN] timesfm3 | ETT_15T | window=4 | series=14 | horizon=96
+[DONE] elapsed=0.69s; 0.0492s/series
+[RUN] timesfm3 | epf_np | window=0 | series=1 | horizon=24
+[DONE] elapsed=0.16s; 0.1603s/series
+[RUN] timesfm3 | epf_np | window=1 | series=1 | horizon=24
+[DONE] elapsed=0.19s; 0.1902s/series
+[RUN] timesfm3 | epf_np | window=2 | series=1 | horizon=24
+[DONE] elapsed=0.14s; 0.1433s/series
+[RUN] timesfm3 | epf_np | window=3 | series=1 | horizon=24
+[DONE] elapsed=0.14s; 0.1412s/series
+[RUN] timesfm3 | epf_np | window=4 | series=1 | horizon=24
+[DONE] elapsed=0.14s; 0.1369s/series
+[RUN] timesfm3 | hospital_admissions_1W | window=0 | series=8 | horizon=13
+[DONE] elapsed=0.20s; 0.0245s/series
+[RUN] timesfm3 | hospital_admissions_1W | window=1 | series=8 | horizon=13
+[DONE] elapsed=0.21s; 0.0268s/series
+[RUN] timesfm3 | hospital_admissions_1W | window=2 | series=8 | horizon=13
+[DONE] elapsed=0.21s; 0.0261s/series
+[RUN] timesfm3 | hospital_admissions_1W | window=3 | series=8 | horizon=13
+[DONE] elapsed=0.21s; 0.0259s/series
+[RUN] timesfm3 | hospital_admissions_1W | window=4 | series=8 | horizon=13
+[DONE] elapsed=0.22s; 0.0274s/series
+[MODEL DONE] timesfm3; peak GPU allocation 1.255 GiB
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/timesfm3_chrono_3datasets_20261204_144505/metrics.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/timesfm3_chrono_3datasets_20261204_144505/summary.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/timesfm3_chrono_3datasets_20261204_144505/predictions.parquet
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/timesfm3_chrono_3datasets_20261204_144505/run_manifest.json
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/timesfm3_chrono_3datasets_20261204_144505/metrics.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/timesfm3_chrono_3datasets_20261204_144505/summary.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/timesfm3_chrono_3datasets_20261204_144505/predictions.parquet
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/timesfm3_chrono_3datasets_20261204_144505/run_manifest.json
+
+========== BASELINE SUMMARY ==========
+   model                dataset  mae_mean  mae_std  rmse_mean  rmse_std  mase_mean  mase_std  smape_mean  smape_std  wape_mean  wape_std  mean_pinball_10_50_90_mean  mean_pinball_10_50_90_std  wql_10_50_90_mean  wql_10_50_90_std  coverage_80_mean  coverage_80_std  interval_width_80_mean  interval_width_80_std  inference_seconds_per_series_mean  inference_seconds_per_series_std
+timesfm3                ETT_15T  1.456970 1.464645   1.903151  2.015572   0.811918  0.394541    0.203260   0.209101   0.176562  0.193398                    0.474930                   0.501214           0.115463          0.132948          0.759821         0.199849                4.040501               2.968165                           0.048044                          0.004162
+timesfm3                 epf_np  2.526430 2.297601   3.022300  2.513934   0.650488  0.611487    0.046174   0.040775   0.048726  0.045416                    0.823393                   0.670716           0.031709          0.026552          0.775000         0.322210                8.967033               3.416164                           0.154374                          0.021928
+timesfm3 hospital_admissions_1W  8.812237 1.651544  10.757356  2.046792   0.724090  0.138682    0.214918   0.046043   0.211713  0.046117                    2.732860                   0.508288           0.131153          0.027396          0.819231         0.105313               28.497233               1.049172                           0.026132                          0.001008
+Output directory: /home/ubuntu/jzhgg/tsfm_oos_research/outputs/timesfm3_chrono_3datasets_20261204_144505

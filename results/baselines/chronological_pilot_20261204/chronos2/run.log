@@ -1,0 +1,76 @@
+[INFO] HF_HOME=/home/ubuntu/.cache/huggingface
+[INFO] CUDA_VISIBLE_DEVICES=1
+[INFO] Output=outputs/chronos2_chrono_3datasets_20261204_144505
+
+[DATA] Loading task: ETT_15T
+[DATA] ETT_15T | window=0 | horizon=96 | series=14
+[DATA] ETT_15T | window=1 | horizon=96 | series=14
+[DATA] ETT_15T | window=2 | horizon=96 | series=14
+[DATA] ETT_15T | window=3 | horizon=96 | series=14
+[DATA] ETT_15T | window=4 | horizon=96 | series=14
+
+[DATA] Loading task: epf_np
+[DATA] epf_np | window=0 | horizon=24 | series=1
+[DATA] epf_np | window=1 | horizon=24 | series=1
+[DATA] epf_np | window=2 | horizon=24 | series=1
+[DATA] epf_np | window=3 | horizon=24 | series=1
+[DATA] epf_np | window=4 | horizon=24 | series=1
+
+[DATA] Loading task: hospital_admissions_1W
+[DATA] hospital_admissions_1W | window=0 | horizon=13 | series=8
+[DATA] hospital_admissions_1W | window=1 | horizon=13 | series=8
+[DATA] hospital_admissions_1W | window=2 | horizon=13 | series=8
+[DATA] hospital_admissions_1W | window=3 | horizon=13 | series=8
+[DATA] hospital_admissions_1W | window=4 | horizon=13 | series=8
+
+========================================================================
+[MODEL] chronos2
+========================================================================
+Loading weights:   0%|          | 0/170 [00:00<?, ?it/s]Loading weights: 100%|██████████| 170/170 [00:00<00:00, 2425.14it/s]
+[MODEL] Loaded in 4.23s
+[RUN] chronos2 | ETT_15T | window=0 | series=14 | horizon=96
+[DONE] elapsed=0.31s; 0.0218s/series
+[RUN] chronos2 | ETT_15T | window=1 | series=14 | horizon=96
+[DONE] elapsed=0.03s; 0.0024s/series
+[RUN] chronos2 | ETT_15T | window=2 | series=14 | horizon=96
+[DONE] elapsed=0.03s; 0.0024s/series
+[RUN] chronos2 | ETT_15T | window=3 | series=14 | horizon=96
+[DONE] elapsed=0.03s; 0.0024s/series
+[RUN] chronos2 | ETT_15T | window=4 | series=14 | horizon=96
+[DONE] elapsed=0.03s; 0.0024s/series
+[RUN] chronos2 | epf_np | window=0 | series=1 | horizon=24
+[DONE] elapsed=0.02s; 0.0221s/series
+[RUN] chronos2 | epf_np | window=1 | series=1 | horizon=24
+[DONE] elapsed=0.02s; 0.0191s/series
+[RUN] chronos2 | epf_np | window=2 | series=1 | horizon=24
+[DONE] elapsed=0.02s; 0.0193s/series
+[RUN] chronos2 | epf_np | window=3 | series=1 | horizon=24
+[DONE] elapsed=0.02s; 0.0192s/series
+[RUN] chronos2 | epf_np | window=4 | series=1 | horizon=24
+[DONE] elapsed=0.02s; 0.0190s/series
+[RUN] chronos2 | hospital_admissions_1W | window=0 | series=8 | horizon=13
+[DONE] elapsed=0.02s; 0.0030s/series
+[RUN] chronos2 | hospital_admissions_1W | window=1 | series=8 | horizon=13
+[DONE] elapsed=0.02s; 0.0029s/series
+[RUN] chronos2 | hospital_admissions_1W | window=2 | series=8 | horizon=13
+[DONE] elapsed=0.02s; 0.0029s/series
+[RUN] chronos2 | hospital_admissions_1W | window=3 | series=8 | horizon=13
+[DONE] elapsed=0.02s; 0.0029s/series
+[RUN] chronos2 | hospital_admissions_1W | window=4 | series=8 | horizon=13
+[DONE] elapsed=0.02s; 0.0030s/series
+[MODEL DONE] chronos2; peak GPU allocation 0.524 GiB
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/chronos2_chrono_3datasets_20261204_144505/metrics.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/chronos2_chrono_3datasets_20261204_144505/summary.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/chronos2_chrono_3datasets_20261204_144505/predictions.parquet
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/chronos2_chrono_3datasets_20261204_144505/run_manifest.json
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/chronos2_chrono_3datasets_20261204_144505/metrics.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/chronos2_chrono_3datasets_20261204_144505/summary.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/chronos2_chrono_3datasets_20261204_144505/predictions.parquet
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/chronos2_chrono_3datasets_20261204_144505/run_manifest.json
+
+========== BASELINE SUMMARY ==========
+   model                dataset  mae_mean  mae_std  rmse_mean  rmse_std  mase_mean  mase_std  smape_mean  smape_std  wape_mean  wape_std  mean_pinball_10_50_90_mean  mean_pinball_10_50_90_std  wql_10_50_90_mean  wql_10_50_90_std  coverage_80_mean  coverage_80_std  interval_width_80_mean  interval_width_80_std  inference_seconds_per_series_mean  inference_seconds_per_series_std
+chronos2                ETT_15T  1.441113 1.407924   1.866982  1.911951   0.809139  0.381041    0.196907   0.196880   0.172915  0.177491                    0.463810                   0.477307           0.110018          0.106833          0.733333         0.203154                3.873015               2.757330                           0.006264                          0.007839
+chronos2                 epf_np  2.937960 4.014844   3.491372  4.777226   0.762381  1.061283    0.051614   0.067275   0.056996  0.079010                    0.991025                   1.271890           0.038386          0.050096          0.750000         0.375000                8.521803               4.642161                           0.019723                          0.001336
+chronos2 hospital_admissions_1W  8.770831 1.607862  10.721309  2.012462   0.720623  0.134713    0.213966   0.045121   0.210684  0.044875                    2.722340                   0.500572           0.130642          0.026956          0.819231         0.110926               28.683449               1.374219                           0.002950                          0.000029
+Output directory: /home/ubuntu/jzhgg/tsfm_oos_research/outputs/chronos2_chrono_3datasets_20261204_144505

@@ -1,0 +1,51 @@
+========== PROJECT ==========
+Repository: xizaoge-shuai/tsfm_oos
+Branch: main
+Commit: 1ad45e00586f83d51d21394524dfb3ca11f284cc
+
+========== GIT STATUS BEFORE ARCHIVE COMMIT ==========
+ M baselines/foundation_models/tirex2.py
+?? baselines/foundation_models/tirex2.py.before_torch_backend_20261204_103453
+?? results/
+?? scripts/validate_late_event_replay_v2.py
+?? src/tsfm_oos/data/fev_loader.py.before_alignment_fix
+
+========== GPU ==========
+Fri Dec  4 15:06:14 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 580.126.09             Driver Version: 580.126.09     CUDA Version: 13.0     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA GeForce RTX 4090        Off |   00000000:41:00.0 Off |                  Off |
+|  0%   29C    P8             25W /  450W |      16MiB /  24564MiB |      0%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+|   1  NVIDIA GeForce RTX 4090        Off |   00000000:43:00.0 Off |                  Off |
+|  0%   29C    P8             28W /  450W |      16MiB /  24564MiB |      0%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+
+
+========== CUDA ==========
+nvcc: NVIDIA (R) Cuda compiler driver
+Copyright (c) 2005-2025 NVIDIA Corporation
+Built on Fri_Feb_21_20:23:50_PST_2025
+Cuda compilation tools, release 12.8, V12.8.93
+Build cuda_12.8.r12.8/compiler.35583870_0
+
+========== PYTHON ==========
+Python 3.11.18
+
+========== PYTORCH ==========
+2.8.0+cu128
+12.8

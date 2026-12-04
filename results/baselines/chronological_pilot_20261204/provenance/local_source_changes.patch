@@ -1,0 +1,43 @@
+diff --git a/baselines/foundation_models/tirex2.py b/baselines/foundation_models/tirex2.py
+index f4dffaf..663ba6a 100644
+--- a/baselines/foundation_models/tirex2.py
++++ b/baselines/foundation_models/tirex2.py
+@@ -8,13 +8,36 @@ from baselines.common import Forecast
+ 
+ class TiRex2Adapter:
+     name = "tirex2"
+-    model_id = "NX-AI/TiRex2"
++    model_id = "NX-AI/TiRex-2"
+ 
+     def __init__(self, device: str = "cuda", **kwargs):
+         import torch
+         from tirex2 import load_model
+         self.torch = torch
+-        self.model = load_model(self.model_id, device=device)
++        self.model = load_model(
++            self.model_id, device=device, cuda_graphs=False
++        )
++
++        # Switch all sLSTM modules from Triton to PyTorch CUDA backend.
++        backbone = self.model.model
++        changed = 0
++
++        for module in backbone.modules():
++            config = getattr(module, "config", None)
++            if config is not None and getattr(config, "backend", None) == "triton":
++                config.backend = "torch"
++                changed += 1
++
++        backbone.use_cuda_graphs = False
++
++        print(
++            f"[TiRex-2] Switched sLSTM backend modules: {changed}"
++        )
++
++        if changed != 6:
++            raise RuntimeError(
++                f"Expected 6 sLSTM backend switches, got {changed}"
++            )
+ 
+     def predict_batch(self, records, horizon: int, batch_size: int = 4):
+         import torch

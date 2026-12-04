@@ -1,0 +1,77 @@
+[INFO] HF_HOME=/home/ubuntu/.cache/huggingface
+[INFO] CUDA_VISIBLE_DEVICES=0
+[INFO] Output=outputs/tirex2_chrono_3datasets_20261204_143742
+
+[DATA] Loading task: ETT_15T
+[DATA] ETT_15T | window=0 | horizon=96 | series=14
+[DATA] ETT_15T | window=1 | horizon=96 | series=14
+[DATA] ETT_15T | window=2 | horizon=96 | series=14
+[DATA] ETT_15T | window=3 | horizon=96 | series=14
+[DATA] ETT_15T | window=4 | horizon=96 | series=14
+
+[DATA] Loading task: epf_np
+[DATA] epf_np | window=0 | horizon=24 | series=1
+[DATA] epf_np | window=1 | horizon=24 | series=1
+[DATA] epf_np | window=2 | horizon=24 | series=1
+[DATA] epf_np | window=3 | horizon=24 | series=1
+[DATA] epf_np | window=4 | horizon=24 | series=1
+
+[DATA] Loading task: hospital_admissions_1W
+[DATA] hospital_admissions_1W | window=0 | horizon=13 | series=8
+[DATA] hospital_admissions_1W | window=1 | horizon=13 | series=8
+[DATA] hospital_admissions_1W | window=2 | horizon=13 | series=8
+[DATA] hospital_admissions_1W | window=3 | horizon=13 | series=8
+[DATA] hospital_admissions_1W | window=4 | horizon=13 | series=8
+
+========================================================================
+[MODEL] tirex2
+========================================================================
+Fetching 2 files:   0%|          | 0/2 [00:00<?, ?it/s]Fetching 2 files: 100%|██████████| 2/2 [00:00<00:00, 906.88it/s]
+[TiRex-2] Switched sLSTM backend modules: 6
+[MODEL] Loaded in 4.29s
+[RUN] tirex2 | ETT_15T | window=0 | series=14 | horizon=96
+[DONE] elapsed=16.84s; 1.2031s/series
+[RUN] tirex2 | ETT_15T | window=1 | series=14 | horizon=96
+[DONE] elapsed=0.13s; 0.0096s/series
+[RUN] tirex2 | ETT_15T | window=2 | series=14 | horizon=96
+[DONE] elapsed=0.12s; 0.0088s/series
+[RUN] tirex2 | ETT_15T | window=3 | series=14 | horizon=96
+[DONE] elapsed=0.12s; 0.0089s/series
+[RUN] tirex2 | ETT_15T | window=4 | series=14 | horizon=96
+[DONE] elapsed=0.12s; 0.0085s/series
+[RUN] tirex2 | epf_np | window=0 | series=1 | horizon=24
+[DONE] elapsed=0.79s; 0.7925s/series
+[RUN] tirex2 | epf_np | window=1 | series=1 | horizon=24
+[DONE] elapsed=0.12s; 0.1205s/series
+[RUN] tirex2 | epf_np | window=2 | series=1 | horizon=24
+[DONE] elapsed=0.12s; 0.1171s/series
+[RUN] tirex2 | epf_np | window=3 | series=1 | horizon=24
+[DONE] elapsed=0.12s; 0.1209s/series
+[RUN] tirex2 | epf_np | window=4 | series=1 | horizon=24
+[DONE] elapsed=0.12s; 0.1163s/series
+[RUN] tirex2 | hospital_admissions_1W | window=0 | series=8 | horizon=13
+[DONE] elapsed=0.39s; 0.0486s/series
+[RUN] tirex2 | hospital_admissions_1W | window=1 | series=8 | horizon=13
+[DONE] elapsed=0.14s; 0.0169s/series
+[RUN] tirex2 | hospital_admissions_1W | window=2 | series=8 | horizon=13
+[DONE] elapsed=0.13s; 0.0156s/series
+[RUN] tirex2 | hospital_admissions_1W | window=3 | series=8 | horizon=13
+[DONE] elapsed=0.12s; 0.0148s/series
+[RUN] tirex2 | hospital_admissions_1W | window=4 | series=8 | horizon=13
+[DONE] elapsed=0.12s; 0.0151s/series
+[MODEL DONE] tirex2; peak GPU allocation 0.344 GiB
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/tirex2_chrono_3datasets_20261204_143742/metrics.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/tirex2_chrono_3datasets_20261204_143742/summary.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/tirex2_chrono_3datasets_20261204_143742/predictions.parquet
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/tirex2_chrono_3datasets_20261204_143742/run_manifest.json
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/tirex2_chrono_3datasets_20261204_143742/metrics.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/tirex2_chrono_3datasets_20261204_143742/summary.csv
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/tirex2_chrono_3datasets_20261204_143742/predictions.parquet
+[SAVED] /home/ubuntu/jzhgg/tsfm_oos_research/outputs/tirex2_chrono_3datasets_20261204_143742/run_manifest.json
+
+========== BASELINE SUMMARY ==========
+ model                dataset  mae_mean  mae_std  rmse_mean  rmse_std  mase_mean  mase_std  smape_mean  smape_std  wape_mean  wape_std  mean_pinball_10_50_90_mean  mean_pinball_10_50_90_std  wql_10_50_90_mean  wql_10_50_90_std  coverage_80_mean  coverage_80_std  interval_width_80_mean  interval_width_80_std  inference_seconds_per_series_mean  inference_seconds_per_series_std
+tirex2                ETT_15T  1.452305 1.427475   1.873208  1.890995   0.812766  0.388356    0.203767   0.207040   0.174390  0.180006                    0.470972                   0.471803           0.113409          0.121242          0.783185         0.182453                4.337089               3.284948                           0.247780                          0.481102
+tirex2                 epf_np  2.739026 2.929555   3.306079  3.282760   0.706754  0.777250    0.049287   0.050958   0.052904  0.057796                    0.880197                   0.885552           0.033965          0.034957          0.725000         0.353062                8.171191               4.055467                           0.253443                          0.301324
+tirex2 hospital_admissions_1W  8.822437 1.620433  10.754032  2.047053   0.724988  0.136818    0.215192   0.044952   0.211856  0.044705                    2.738754                   0.522633           0.131395          0.027776          0.798077         0.117744               27.745858               1.142002                           0.022204                          0.013377
+Output directory: /home/ubuntu/jzhgg/tsfm_oos_research/outputs/tirex2_chrono_3datasets_20261204_143742
