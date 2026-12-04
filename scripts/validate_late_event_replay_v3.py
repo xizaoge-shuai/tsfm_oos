@@ -633,13 +633,18 @@ def main():
                                     }
 
                                     # Naive append: process in arrival order.
-                                    (b1_hidden, b1_states), b1_seconds = timed_run(
-                                        lambda: run_order(
+                                    def naive_append():
+                                        hidden, states = run_order(
                                             tokens, model, group, mask,
                                             arrival_order,
                                         )
+                                        return hidden, states, decode(
+                                            model, hidden, loc_scale
+                                        )
+
+                                    (b1_hidden, b1_states, b1_q), b1_seconds = (
+                                        timed_run(naive_append)
                                     )
-                                    b1_q = decode(model, b1_hidden, loc_scale)
                                     emit({
                                         **common,
                                         "method": "naive_append",
@@ -677,13 +682,18 @@ def main():
                                             accepted_ids.append(event_id)
                                             max_seen = event_id
 
-                                    (b2_hidden, b2_states), b2_seconds = timed_run(
-                                        lambda: run_order(
+                                    def drop_late():
+                                        hidden, states = run_order(
                                             tokens, model, group, mask,
                                             accepted_ids,
                                         )
+                                        return hidden, states, decode(
+                                            model, hidden, loc_scale
+                                        )
+
+                                    (b2_hidden, b2_states, b2_q), b2_seconds = (
+                                        timed_run(drop_late)
                                     )
-                                    b2_q = decode(model, b2_hidden, loc_scale)
                                     b2_metrics = score_predictions(
                                         b2_q, accepted_ids, targets, levels,
                                         args.warmup_patches,
