@@ -1,537 +1,909 @@
-import gc
-import time
-import statistics
-import torch
+from __future__ import annotations
 
+import argparse
+import csv
+import gc
+import hashlib
+import io
+import json
+import platform
+import statistics
+import subprocess
+import time
+import traceback
+from datetime import datetime, timezone
 from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import torch
+import yaml
+
 from tsfm_oos.data import load_fev_task_windows
 from baselines.foundation_models.tirex2 import TiRex2Adapter
 
-DEVICE = "cuda"
-LATE = 40
-WARMUP = 8
-REPEATS = 5
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Formal TiRex-2 out-of-sequence event replay baselines."
+    )
+    parser.add_argument(
+        "--task-config",
+        default="configs/datasets/fev_pilot.yaml",
+    )
+    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--context-length", type=int, default=2048)
+    parser.add_argument("--max-windows", type=int, default=5)
+    parser.add_argument("--max-series-per-window", type=int, default=0)
+    parser.add_argument("--max-records", type=int, default=0)
+    parser.add_argument("--datasets", default="")
+    parser.add_argument("--warmup-patches", type=int, default=8)
+    parser.add_argument("--seeds", default="42,43,44,45,46")
+    parser.add_argument("--late-rates", default="0.05,0.10,0.20")
+    parser.add_argument("--delay-depths", default="1,4,8,16,32")
+    parser.add_argument("--checkpoint-intervals", default="8")
+    parser.add_argument("--timing-repeats", type=int, default=3)
+    parser.add_argument(
+        "--output-dir",
+        default="outputs/oos_tirex2_formal",
+    )
+    parser.add_argument("--stop-on-error", action="store_true")
+    return parser.parse_args()
 
 
-def clone_state(states):
+def parse_ints(value):
+    return [int(x.strip()) for x in value.split(",") if x.strip()]
+
+
+def parse_floats(value):
+    return [float(x.strip()) for x in value.split(",") if x.strip()]
+
+
+def clone_state_cpu(states):
     return [
-        tuple(x.detach().clone() for x in block)
+        tuple(x.detach().cpu().clone() for x in block)
+        for block in states
+    ]
+
+
+def state_to_device(states, device):
+    return [
+        tuple(x.to(device) for x in block)
         for block in states
     ]
 
 
 def state_diff(a, b):
     values = [
-        (x.float() - y.float()).abs().flatten()
+        (x.float() - y.float()).abs().reshape(-1)
         for sa, sb in zip(a, b, strict=True)
         for x, y in zip(sa, sb, strict=True)
     ]
-    d = torch.cat(values)
-    return {
-        "max": d.max().item(),
-        "mean": d.mean().item(),
-        "p99": torch.quantile(d, 0.99).item(),
-    }
+    if not values:
+        return float("nan")
+    return torch.cat(values).max().item()
 
 
-def tensor_diff(a, b):
-    d = (a.float() - b.float()).abs().flatten()
-    return {
-        "max": d.max().item(),
-        "mean": d.mean().item(),
-        "p99": torch.quantile(d, 0.99).item(),
-    }
+def tensor_max_diff(a, b):
+    if a.shape != b.shape:
+        return float("nan")
+    return (a.float() - b.float()).abs().max().item()
+
+
+def aligned_hidden_diff(candidate, event_ids, reference):
+    order = np.argsort(np.asarray(event_ids))
+    ids = np.asarray(event_ids, dtype=np.int64)[order]
+    order_t = torch.as_tensor(order, dtype=torch.long, device=candidate.device)
+    ids_t = torch.as_tensor(ids, dtype=torch.long, device=reference.device)
+    aligned = candidate.index_select(1, order_t)
+    expected = reference.index_select(1, ids_t)
+    return tensor_max_diff(aligned, expected)
+
+
+def aligned_prediction_diff(candidate, event_ids, reference):
+    order = np.argsort(np.asarray(event_ids))
+    ids = np.asarray(event_ids, dtype=np.int64)[order]
+    order_t = torch.as_tensor(order, dtype=torch.long, device=candidate.device)
+    ids_t = torch.as_tensor(ids, dtype=torch.long, device=reference.device)
+    aligned = candidate.index_select(2, order_t)
+    expected = reference.index_select(2, ids_t)
+    return tensor_max_diff(aligned, expected)
 
 
 @torch.inference_mode()
-def run_stream(tokens, model, group, mask, state=None):
+def run_order(tokens, model, group, mask, event_ids, state=None):
     outputs = []
+    for event_id in event_ids:
+        out, state = model.forward_stack_with_state(
+            tokens[:, event_id:event_id + 1].contiguous(),
+            group,
+            mask,
+            state,
+        )
+        outputs.append(out)
+    if not outputs:
+        raise RuntimeError("No events were processed.")
+    return torch.cat(outputs, dim=1), state
+
+
+@torch.inference_mode()
+def run_chronological_with_checkpoints(
+    tokens, model, group, mask, capture_points
+):
+    outputs = []
+    state = None
+    checkpoints = {}
+    capture_seconds = {}
 
     for i in range(tokens.shape[1]):
         out, state = model.forward_stack_with_state(
-            tokens[:, i:i+1].contiguous(),
+            tokens[:, i:i + 1].contiguous(),
             group,
             mask,
             state,
         )
         outputs.append(out)
 
-    return torch.cat(outputs, dim=1), state
+        boundary = i + 1
+        if boundary in capture_points:
+            torch.cuda.synchronize()
+            t0 = time.perf_counter()
+
+            cpu_state = clone_state_cpu(state)
+            buffer = io.BytesIO()
+            torch.save({"states": cpu_state, "boundary": boundary}, buffer)
+            checkpoints[boundary] = buffer.getvalue()
+
+            torch.cuda.synchronize()
+            capture_seconds[boundary] = time.perf_counter() - t0
+
+    return torch.cat(outputs, dim=1), state, checkpoints, capture_seconds
 
 
+@torch.inference_mode()
 def decode(model, hidden, loc_scale):
     q = model._decode(hidden)
     q = model.scaler.re_scale(q, loc_scale)
     return q.sort(dim=1).values
 
 
-def score(q, event_ids, targets, levels, name):
-    indices = torch.tensor(
-        [i + 1 for i in event_ids],
+def build_record_inputs(record, model, device, warmup_patches):
+    context = torch.as_tensor(
+        record.context, dtype=torch.float32, device=device
+    ).reshape(1, -1)
+    truth = torch.as_tensor(
+        record.truth, dtype=torch.float32, device=device
+    ).reshape(1, -1)
+
+    patch = int(model.input_patch_size)
+    stride = int(model.tokenizer.input_patch_stride)
+
+    n = context.shape[-1] // stride
+    context = context[:, -n * stride:]
+    if n <= warmup_patches + 1:
+        raise ValueError(
+            f"Too few context patches: n={n}, warmup={warmup_patches}"
+        )
+
+    warmup_points = (warmup_patches - 1) * stride + patch
+    _, loc_scale = model.scaler.scale(
+        context[:, :warmup_points]
+    )
+    scaled_context = model.scaler.scale_with(context, loc_scale)
+    patches, _ = model.tokenizer.input_transform(scaled_context)
+    tokens = model._embed(patches)
+
+    future_patch = torch.full(
+        (1, patch), float("nan"), dtype=torch.float32, device=device
+    )
+    valid_future = min(int(truth.shape[-1]), patch)
+    if valid_future > 0:
+        future_patch[:, :valid_future] = truth[:, :valid_future]
+
+    target_sequence = torch.cat([context, future_patch], dim=-1)
+    targets = target_sequence.unfold(
+        dimension=-1, size=patch, step=stride
+    )
+
+    if tokens.shape[1] != n or targets.shape[1] != n + 1:
+        raise RuntimeError(
+            f"Patch alignment failed: tokens={tokens.shape}, "
+            f"targets={targets.shape}, expected n={n}"
+        )
+
+    group = torch.ones(1, device=device)
+    mask = torch.ones(1, dtype=torch.bool, device=device)
+    levels = model.quantiles.to(device=device, dtype=torch.float32)
+
+    return tokens, targets, loc_scale, levels, group, mask, n, patch, stride
+
+
+def score_predictions(q, event_ids, targets, levels, warmup_patches):
+    positions = [
+        pos for pos, event_id in enumerate(event_ids)
+        if event_id >= warmup_patches
+    ]
+    scored_ids = [
+        event_ids[pos] for pos in positions
+    ]
+    if not positions:
+        return {
+            "n_valid_points": 0,
+            "mae": float("nan"),
+            "rmse": float("nan"),
+            "mean_pinball": float("nan"),
+            "coverage80": float("nan"),
+            "width80": float("nan"),
+        }
+
+    pos_t = torch.as_tensor(
+        positions, dtype=torch.long, device=q.device
+    )
+    target_idx = torch.as_tensor(
+        [event_id + 1 for event_id in scored_ids],
         dtype=torch.long,
         device=targets.device,
     )
 
-    y = targets.index_select(1, indices)
-
-    median = int(torch.argmin((levels - 0.5).abs()))
-    q50 = q[:, median]
+    q = q.index_select(2, pos_t)
+    y = targets.index_select(1, target_idx)
 
     valid = torch.isfinite(y) & torch.isfinite(q).all(dim=1)
+    if not valid.any():
+        raise RuntimeError("No finite prediction/target pairs.")
 
-    if valid.sum().item() == 0:
-        raise RuntimeError(f"{name}: no valid target points")
-
-    error = y - q50
-
+    median_idx = int(torch.argmin((levels - 0.5).abs()).item())
+    error = q[:, median_idx] - y
     mae = error.abs()[valid].mean()
     rmse = error[valid].square().mean().sqrt()
 
     levels_view = levels.view(1, -1, 1, 1)
     error_q = y.unsqueeze(1) - q
-
     pinball = torch.maximum(
         levels_view * error_q,
-        (levels_view - 1) * error_q,
+        (levels_view - 1.0) * error_q,
     )
-
     valid_q = valid.unsqueeze(1).expand_as(pinball)
-
-    pinball_mean = pinball[valid_q].mean()
+    mean_pinball = pinball[valid_q].mean()
 
     coverage = (
         (y >= q[:, 0]) & (y <= q[:, -1])
     )[valid].float().mean()
-
     width = (q[:, -1] - q[:, 0])[valid].mean()
 
-    result = {
-        "n_patches": len(event_ids),
-        "n_points": int(valid.sum().item()),
-        "MAE": mae.item(),
-        "RMSE": rmse.item(),
-        "Pinball": pinball_mean.item(),
-        "Coverage80": coverage.item(),
-        "Width80": width.item(),
+    return {
+        "n_valid_points": int(valid.sum().item()),
+        "mae": float(mae.item()),
+        "rmse": float(rmse.item()),
+        "mean_pinball": float(mean_pinball.item()),
+        "coverage80": float(coverage.item()),
+        "width80": float(width.item()),
     }
 
-    print(f"\n[{name}]")
-    for k, v in result.items():
-        print(f"{k}: {v}")
 
+def make_arrival_order(n, late_ids, delay_depth):
+    late_set = set(late_ids)
+    arrival_time = {
+        event_id: event_id + delay_depth
+        if event_id in late_set else event_id
+        for event_id in range(n)
+    }
+    # At equal arrival times, an on-time event is delivered before a
+    # delayed event, so delay_depth=1 creates a genuine one-step inversion.
+    return sorted(
+        range(n),
+        key=lambda event_id: (
+            arrival_time[event_id],
+            1 if event_id in late_set else 0,
+            event_id,
+        ),
+    )
+
+
+def make_late_ids(n, warmup, late_rate, delay_depth, seed, record_key):
+    eligible = np.arange(warmup, n - delay_depth, dtype=np.int64)
+    if eligible.size == 0:
+        return []
+
+    digest = hashlib.sha256(record_key.encode("utf-8")).digest()
+    offset = int.from_bytes(digest[:4], "little")
+    rng = np.random.default_rng(int(seed) + offset)
+
+    count = max(1, int(round(late_rate * eligible.size)))
+    count = min(count, eligible.size)
+    selected = rng.choice(eligible, size=count, replace=False)
+    return sorted(int(x) for x in selected)
+
+
+def timed_run(fn):
+    torch.cuda.synchronize()
+    t0 = time.perf_counter()
+    result = fn()
+    torch.cuda.synchronize()
+    return result, time.perf_counter() - t0
+
+
+def package_versions():
+    import importlib.metadata
+
+    result = {}
+    for package in [
+        "torch", "fev", "datasets", "tirex-2", "numpy", "pandas"
+    ]:
+        try:
+            result[package] = importlib.metadata.version(package)
+        except importlib.metadata.PackageNotFoundError:
+            result[package] = None
     return result
 
 
-def measure(fn, repeats=REPEATS):
-    times = []
-    result = None
-
-    for _ in range(repeats):
-        torch.cuda.synchronize()
-        t0 = time.perf_counter()
-
-        result = fn()
-
-        torch.cuda.synchronize()
-        times.append(time.perf_counter() - t0)
-
-    return result, times
-
-
-adapter = None
-checkpoint = Path("/tmp/tirex_lsr_v3.pt")
-
-try:
-    torch.manual_seed(42)
-
-    print("========== ENVIRONMENT ==========")
-    print("Torch:", torch.__version__)
-    print("GPU:", torch.cuda.get_device_name(0))
-
-    cfg = __import__("yaml").safe_load(
-        Path("configs/datasets/fev_pilot.yaml").read_text()
-    )["tasks"][0]
-
-    windows = load_fev_task_windows(
-        cfg,
-        max_windows=1,
-        context_length=2048,
-        max_series_per_window=1,
-    )
-
-    record = windows[0].records[0]
-
-    print("Dataset:", record.dataset)
-    print("Series:", record.series_id)
-    print("Context length:", len(record.context))
-    print("Truth length:", len(record.truth))
-
-    adapter = TiRex2Adapter(device=DEVICE)
-    model = adapter.model.model
-    model.eval()
-
-    # --------------------------------------------------
-    # 1. Use actual data, not internally padded batch["x"]
-    # --------------------------------------------------
-
-    context = torch.as_tensor(
-        record.context,
-        dtype=torch.float32,
-        device=DEVICE,
-    ).reshape(1, -1)
-
-    truth = torch.as_tensor(
-        record.truth,
-        dtype=torch.float32,
-        device=DEVICE,
-    ).reshape(1, -1)
-
-    patch = model.input_patch_size
-    stride = model.tokenizer.input_patch_stride
-
-    assert len(record.context) % stride == 0
-    assert truth.shape[-1] >= patch
-
-    n = context.shape[-1] // stride
-
-    assert n > LATE + 1
-
-    # --------------------------------------------------
-    # 2. Causal normalization using warm-up only
-    # --------------------------------------------------
-
-    warmup_points = (WARMUP - 1) * stride + patch
-
-    _, loc_scale = model.scaler.scale(
-        context[:, :warmup_points]
-    )
-
-    scaled_context = model.scaler.scale_with(
-        context,
-        loc_scale,
-    )
-
-    patches, _ = model.tokenizer.input_transform(
-        scaled_context
-    )
-
-    tokens = model._embed(patches)
-
-    # One target variate in one group.
-    group = torch.ones(1, device=DEVICE)
-    mask = torch.ones(1, dtype=torch.bool, device=DEVICE)
-
-    # 64 context patches + 1 real future target patch.
-    sequence = torch.cat(
-        [context, truth[:, :patch]],
-        dim=-1,
-    )
-
-    targets = sequence.unfold(
-        dimension=-1,
-        size=patch,
-        step=stride,
-    )
-
-    assert tokens.shape[1] == n
-    assert targets.shape[1] == n + 1
-
-    levels = model.quantiles.to(
-        device=DEVICE,
-        dtype=torch.float32,
-    )
-
-    print("\n========== CAUSAL INPUT ==========")
-    print("Warmup patches:", WARMUP)
-    print("Actual context patches:", n)
-    print("Tokens:", tuple(tokens.shape))
-    print("Target patches:", tuple(targets.shape))
-    print("Patch size:", patch)
-
-    # --------------------------------------------------
-    # 3. B0: chronological online oracle
-    # --------------------------------------------------
-
-    print("\n========== B0: CHRONOLOGICAL ORACLE ==========")
-
-    torch.cuda.synchronize()
-    t0 = time.perf_counter()
-
-    oracle, oracle_states = run_stream(
-        tokens, model, group, mask
-    )
-
-    torch.cuda.synchronize()
-    b0_seconds = time.perf_counter() - t0
-
-    oracle_q = decode(model, oracle, loc_scale)
-
-    all_ids = list(range(n))
-    evaluation_ids = list(range(WARMUP, n))
-
-    score(
-        oracle_q[:, :, WARMUP:, :],
-        evaluation_ids,
-        targets,
-        levels,
-        "B0",
-    )
-
-    # --------------------------------------------------
-    # 4. Create checkpoint after event 39
-    # --------------------------------------------------
-
-    print("\n========== CHECKPOINT ==========")
-
-    torch.cuda.synchronize()
-    t0 = time.perf_counter()
-
-    prefix, prefix_states = run_stream(
-        tokens[:, :LATE],
-        model,
-        group,
-        mask,
-    )
-
-    torch.cuda.synchronize()
-    prefix_seconds = time.perf_counter() - t0
-
-    torch.cuda.synchronize()
-    t0 = time.perf_counter()
-
-    torch.save(
-        {
-            "states": [
-                tuple(x.detach().cpu().clone() for x in block)
-                for block in prefix_states
-            ],
-            "late_idx": LATE,
-        },
-        checkpoint,
-    )
-
-    save_seconds = time.perf_counter() - t0
-    checkpoint_bytes = checkpoint.stat().st_size
-
-    print("Checkpoint bytes:", checkpoint_bytes)
-    print("Prefix processing:", prefix_seconds)
-    print("Checkpoint save:", save_seconds)
-
-    # --------------------------------------------------
-    # 5. B2: discard late event, process 41..63
-    # --------------------------------------------------
-
-    print("\n========== B2: DROP LATE EVENT ==========")
-
-    b2_ids = list(range(LATE + 1, n))
-
-    b2_hidden, b2_states = run_stream(
-        tokens[:, LATE+1:],
-        model,
-        group,
-        mask,
-        clone_state(prefix_states),
-    )
-
-    b2_q = decode(model, b2_hidden, loc_scale)
-
-    score(
-        oracle_q[:, :, LATE+1:, :],
-        b2_ids,
-        targets,
-        levels,
-        "B0_OVERLAP_B2",
-    )
-
-    score(
-        b2_q,
-        b2_ids,
-        targets,
-        levels,
-        "B2_DROP",
-    )
-
-    print("B2 hidden difference:",
-          tensor_diff(b2_hidden, oracle[:, LATE+1:]))
-
-    print("B2 prediction difference:",
-          tensor_diff(b2_q, oracle_q[:, :, LATE+1:, :]))
-
-    print("B2 state difference:",
-          state_diff(b2_states, oracle_states))
-
-    # --------------------------------------------------
-    # 6. B1: naive append after later events
-    # --------------------------------------------------
-
-    print("\n========== B1: NAIVE APPEND ==========")
-
-    _, b1_states = model.forward_stack_with_state(
-        tokens[:, LATE:LATE+1],
-        group,
-        mask,
-        clone_state(b2_states),
-    )
-
-    print("Late event appended after events 41..63.")
-    print("This is deliberately nonchronological.")
-    print("Its output is not time-aligned with the oracle.")
-
-    # --------------------------------------------------
-    # 7. B4: full chronological replay
-    # --------------------------------------------------
-
-    print("\n========== B4: FULL REPLAY ==========")
-
-    def run_b4():
-        return run_stream(
-            tokens, model, group, mask
+FIELDS = [
+    "dataset", "window", "series_id", "target_name", "seed",
+    "late_rate", "delay_depth", "late_event_ids", "method",
+    "checkpoint_interval", "n_events", "n_late", "n_dropped",
+    "replayed_patches", "n_valid_points", "mae", "rmse",
+    "mean_pinball", "coverage80", "width80",
+    "full_replay_seconds", "recovery_seconds",
+    "speedup_vs_full_replay", "checkpoint_size_bytes",
+    "checkpoint_storage_bytes", "checkpoint_capture_seconds",
+    "max_hidden_abs_diff", "max_prediction_abs_diff",
+    "max_state_abs_diff", "peak_gpu_memory_gib",
+]
+
+
+def main():
+    args = parse_args()
+
+    if not torch.cuda.is_available() and args.device.startswith("cuda"):
+        raise RuntimeError("CUDA was requested but is not available.")
+
+    seeds = parse_ints(args.seeds)
+    late_rates = parse_floats(args.late_rates)
+    delay_depths = parse_ints(args.delay_depths)
+    checkpoint_intervals = parse_ints(args.checkpoint_intervals)
+
+    if not seeds or not late_rates or not delay_depths or not checkpoint_intervals:
+        raise ValueError("Seeds, rates, delays and checkpoint intervals must be nonempty.")
+    if any(x <= 0 for x in delay_depths + checkpoint_intervals):
+        raise ValueError("Delay depths and checkpoint intervals must be positive.")
+    if any(not 0 < x < 1 for x in late_rates):
+        raise ValueError("Late rates must be between 0 and 1.")
+
+    output_dir = Path(args.output_dir).resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    metrics_path = output_dir / "oos_metrics.csv"
+    summary_path = output_dir / "oos_summary.csv"
+    manifest_path = output_dir / "oos_manifest.json"
+    errors_path = output_dir / "errors.jsonl"
+
+    if metrics_path.exists() and metrics_path.stat().st_size > 0:
+        raise FileExistsError(
+            f"{metrics_path} already contains results; choose a new --output-dir."
         )
 
-    # Warm-up before timing.
-    _ = run_b4()
+    task_config_path = Path(args.task_config).resolve()
+    task_config = yaml.safe_load(
+        task_config_path.read_text(encoding="utf-8")
+    )["tasks"]
 
-    b4_out, b4_times = measure(run_b4)
-
-    b4_hidden, b4_states = b4_out
-    b4_q = decode(model, b4_hidden, loc_scale)
-
-    score(
-        b4_q[:, :, WARMUP:, :],
-        evaluation_ids,
-        targets,
-        levels,
-        "B4_FULL_REPLAY",
-    )
-
-    print("B4 hidden difference:",
-          tensor_diff(b4_hidden, oracle))
-
-    print("B4 state difference:",
-          state_diff(b4_states, oracle_states))
-
-    # --------------------------------------------------
-    # 8. B5: restore checkpoint and replay 40..63
-    # --------------------------------------------------
-
-    print("\n========== B5: CHECKPOINT RECOVERY ==========")
-
-    def run_b5():
-        saved = torch.load(
-            checkpoint,
-            map_location="cpu",
-            weights_only=True,
-        )
-
-        restored = [
-            tuple(x.to(DEVICE) for x in block)
-            for block in saved["states"]
+    selected_datasets = {
+        x.strip() for x in args.datasets.split(",") if x.strip()
+    }
+    if selected_datasets:
+        task_config = [
+            task for task in task_config
+            if (task.get("task_name") or task.get("dataset_config"))
+            in selected_datasets
         ]
+    if not task_config:
+        raise ValueError("No datasets selected.")
 
-        snapshot = clone_state(restored)
-
-        hidden, states = run_stream(
-            tokens[:, LATE:],
-            model,
-            group,
-            mask,
-            restored,
+    task_windows = []
+    for task in task_config:
+        name = task.get("task_name") or task.get("dataset_config")
+        print(f"\n[DATA] Loading {name}", flush=True)
+        windows = load_fev_task_windows(
+            task,
+            max_windows=args.max_windows,
+            context_length=args.context_length,
+            max_series_per_window=args.max_series_per_window,
         )
-
-        immutable = all(
-            torch.equal(x, y)
-            for sa, sb in zip(
-                restored, snapshot, strict=True
+        for window in windows:
+            print(
+                f"[DATA] {window.dataset} window={window.window} "
+                f"series={len(window.records)} horizon={window.horizon}",
+                flush=True,
             )
-            for x, y in zip(sa, sb, strict=True)
+            task_windows.append(window)
+
+    manifest = {
+        "started_utc": datetime.now(timezone.utc).isoformat(),
+        "git_commit": subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True, text=True, check=False,
+        ).stdout.strip(),
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "host": platform.node(),
+        "torch": torch.__version__,
+        "cuda": torch.version.cuda,
+        "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
+        "package_versions": package_versions(),
+        "protocol": "causal patch-level one-step forecasting under delayed event arrivals",
+        "device": args.device,
+        "context_length": args.context_length,
+        "max_windows": args.max_windows,
+        "max_series_per_window": args.max_series_per_window,
+        "warmup_patches": args.warmup_patches,
+        "seeds": seeds,
+        "late_rates": late_rates,
+        "delay_depths": delay_depths,
+        "checkpoint_intervals": checkpoint_intervals,
+        "timing_repeats": args.timing_repeats,
+        "datasets": [w.dataset for w in task_windows],
+        "records_requested": sum(len(w.records) for w in task_windows),
+        "records_completed": 0,
+        "errors": 0,
+    }
+    manifest_path.write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    adapter = None
+    row_count = 0
+    record_count = 0
+
+    with metrics_path.open("w", newline="", encoding="utf-8") as csv_file:
+        writer = csv.DictWriter(csv_file, fieldnames=FIELDS)
+        writer.writeheader()
+        csv_file.flush()
+
+        try:
+            print("\n========== LOAD TIREX-2 ==========", flush=True)
+            adapter = TiRex2Adapter(device=args.device)
+            model = adapter.model.model
+            model.eval()
+            print("[MODEL] TiRex-2 state API ready", flush=True)
+
+            for task_window in task_windows:
+                for record in task_window.records:
+                    if args.max_records > 0 and record_count >= args.max_records:
+                        break
+
+                    record_key = (
+                        f"{record.dataset}|{record.window}|{record.series_id}"
+                    )
+                    print(
+                        f"\n[RECORD {record_count + 1}] "
+                        f"{record.dataset} window={record.window} "
+                        f"{record.series_id}",
+                        flush=True,
+                    )
+
+                    try:
+                        if torch.cuda.is_available():
+                            torch.cuda.reset_peak_memory_stats()
+
+                        (
+                            tokens, targets, loc_scale, levels,
+                            group, mask, n, patch, stride,
+                        ) = build_record_inputs(
+                            record, model, args.device, args.warmup_patches
+                        )
+
+                        capture_points = {
+                            boundary
+                            for interval in checkpoint_intervals
+                            for boundary in range(interval, n + 1, interval)
+                        }
+
+                        print(
+                            f"[INPUT] patches={n} patch_size={patch} "
+                            f"stride={stride} checkpoints={len(capture_points)}",
+                            flush=True,
+                        )
+
+                        # Chronological oracle and reusable checkpoint snapshots.
+                        (oracle_hidden, oracle_states, checkpoint_blobs,
+                         capture_times), oracle_seconds = timed_run(
+                            lambda: run_chronological_with_checkpoints(
+                                tokens, model, group, mask, capture_points
+                            )
+                        )
+                        oracle_q = decode(model, oracle_hidden, loc_scale)
+                        oracle_ids = list(range(n))
+                        oracle_metrics = score_predictions(
+                            oracle_q, oracle_ids, targets, levels,
+                            args.warmup_patches,
+                        )
+
+                        def emit(row):
+                            nonlocal row_count
+                            writer.writerow({key: row.get(key) for key in FIELDS})
+                            csv_file.flush()
+                            row_count += 1
+
+                        base = {
+                            "dataset": record.dataset,
+                            "window": record.window,
+                            "series_id": record.series_id,
+                            "target_name": record.target_name,
+                            "n_events": n,
+                            "peak_gpu_memory_gib": float(
+                                torch.cuda.max_memory_allocated() / (1024 ** 3)
+                            ) if torch.cuda.is_available() else float("nan"),
+                        }
+
+                        emit({
+                            **base,
+                            "seed": -1,
+                            "late_rate": 0.0,
+                            "delay_depth": 0,
+                            "late_event_ids": "",
+                            "method": "chronological_oracle",
+                            "checkpoint_interval": 0,
+                            "n_late": 0,
+                            "n_dropped": 0,
+                            "replayed_patches": n,
+                            **oracle_metrics,
+                            "full_replay_seconds": oracle_seconds,
+                            "recovery_seconds": 0.0,
+                            "speedup_vs_full_replay": 1.0,
+                            "checkpoint_size_bytes": 0,
+                            "checkpoint_storage_bytes": 0,
+                            "checkpoint_capture_seconds": 0.0,
+                            "max_hidden_abs_diff": 0.0,
+                            "max_prediction_abs_diff": 0.0,
+                            "max_state_abs_diff": 0.0,
+                        })
+
+                        # Measure the full-replay baseline independently.
+                        full_times = []
+                        full_hidden = None
+                        full_states = None
+                        full_q = None
+                        for _ in range(max(1, args.timing_repeats)):
+                            def full_replay():
+                                h, s = run_order(
+                                    tokens, model, group, mask, oracle_ids
+                                )
+                                return h, s, decode(model, h, loc_scale)
+
+                            (full_hidden, full_states, full_q), elapsed = timed_run(
+                                full_replay
+                            )
+                            full_times.append(elapsed)
+                        full_replay_seconds = statistics.median(full_times)
+
+                        emit({
+                            **base,
+                            "seed": -1,
+                            "late_rate": 0.0,
+                            "delay_depth": 0,
+                            "late_event_ids": "",
+                            "method": "full_replay",
+                            "checkpoint_interval": 0,
+                            "n_late": 0,
+                            "n_dropped": 0,
+                            "replayed_patches": n,
+                            **score_predictions(
+                                full_q, oracle_ids, targets, levels,
+                                args.warmup_patches,
+                            ),
+                            "full_replay_seconds": full_replay_seconds,
+                            "recovery_seconds": full_replay_seconds,
+                            "speedup_vs_full_replay": 1.0,
+                            "checkpoint_size_bytes": 0,
+                            "checkpoint_storage_bytes": 0,
+                            "checkpoint_capture_seconds": 0.0,
+                            "max_hidden_abs_diff": tensor_max_diff(
+                                full_hidden, oracle_hidden
+                            ),
+                            "max_prediction_abs_diff": tensor_max_diff(
+                                full_q, oracle_q
+                            ),
+                            "max_state_abs_diff": state_diff(
+                                full_states, oracle_states
+                            ),
+                        })
+
+                        for seed in seeds:
+                            for late_rate in late_rates:
+                                for delay_depth in delay_depths:
+                                    late_ids = make_late_ids(
+                                        n, args.warmup_patches, late_rate,
+                                        delay_depth, seed, record_key,
+                                    )
+                                    if not late_ids:
+                                        continue
+
+                                    arrival_order = make_arrival_order(
+                                        n, late_ids, delay_depth
+                                    )
+
+                                    common = {
+                                        **base,
+                                        "seed": seed,
+                                        "late_rate": late_rate,
+                                        "delay_depth": delay_depth,
+                                        "late_event_ids": json.dumps(late_ids),
+                                        "n_late": len(late_ids),
+                                        "full_replay_seconds": full_replay_seconds,
+                                    }
+
+                                    # Naive append: process in arrival order.
+                                    (b1_hidden, b1_states), b1_seconds = timed_run(
+                                        lambda: run_order(
+                                            tokens, model, group, mask,
+                                            arrival_order,
+                                        )
+                                    )
+                                    b1_q = decode(model, b1_hidden, loc_scale)
+                                    emit({
+                                        **common,
+                                        "method": "naive_append",
+                                        "checkpoint_interval": 0,
+                                        "n_dropped": 0,
+                                        "replayed_patches": n,
+                                        "recovery_seconds": b1_seconds,
+                                        "speedup_vs_full_replay": (
+                                            full_replay_seconds / b1_seconds
+                                            if b1_seconds > 0 else float("nan")
+                                        ),
+                                        "checkpoint_size_bytes": 0,
+                                        "checkpoint_storage_bytes": 0,
+                                        "checkpoint_capture_seconds": 0.0,
+                                        "max_hidden_abs_diff": aligned_hidden_diff(
+                                            b1_hidden, arrival_order, oracle_hidden
+                                        ),
+                                        "max_prediction_abs_diff": aligned_prediction_diff(
+                                            b1_q, arrival_order, oracle_q
+                                        ),
+                                        "max_state_abs_diff": state_diff(
+                                            b1_states, oracle_states
+                                        ),
+                                    })
+
+                                    # Drop late: reject any event older than the
+                                    # latest event timestamp already processed.
+                                    accepted_ids = []
+                                    dropped_ids = []
+                                    max_seen = -1
+                                    for event_id in arrival_order:
+                                        if event_id < max_seen:
+                                            dropped_ids.append(event_id)
+                                        else:
+                                            accepted_ids.append(event_id)
+                                            max_seen = event_id
+
+                                    (b2_hidden, b2_states), b2_seconds = timed_run(
+                                        lambda: run_order(
+                                            tokens, model, group, mask,
+                                            accepted_ids,
+                                        )
+                                    )
+                                    b2_q = decode(model, b2_hidden, loc_scale)
+                                    b2_metrics = score_predictions(
+                                        b2_q, accepted_ids, targets, levels,
+                                        args.warmup_patches,
+                                    )
+                                    emit({
+                                        **common,
+                                        "method": "drop_late",
+                                        "checkpoint_interval": 0,
+                                        "n_dropped": len(dropped_ids),
+                                        "replayed_patches": len(accepted_ids),
+                                        **b2_metrics,
+                                        "recovery_seconds": b2_seconds,
+                                        "speedup_vs_full_replay": (
+                                            full_replay_seconds / b2_seconds
+                                            if b2_seconds > 0 else float("nan")
+                                        ),
+                                        "checkpoint_size_bytes": 0,
+                                        "checkpoint_storage_bytes": 0,
+                                        "checkpoint_capture_seconds": 0.0,
+                                        "max_hidden_abs_diff": aligned_hidden_diff(
+                                            b2_hidden, accepted_ids, oracle_hidden
+                                        ),
+                                        "max_prediction_abs_diff": aligned_prediction_diff(
+                                            b2_q, accepted_ids, oracle_q
+                                        ),
+                                        "max_state_abs_diff": state_diff(
+                                            b2_states, oracle_states
+                                        ),
+                                    })
+
+                                    # Checkpoint replay: restore the latest
+                                    # checkpoint strictly before the earliest
+                                    # late event, then replay the chronological
+                                    # suffix exactly once.
+                                    for interval in checkpoint_intervals:
+                                        cp_idx = (
+                                            min(late_ids) // interval
+                                        ) * interval
+                                        blob = (
+                                            checkpoint_blobs.get(cp_idx)
+                                            if cp_idx > 0 else None
+                                        )
+
+                                        def checkpoint_replay():
+                                            if blob is None:
+                                                restored_state = None
+                                            else:
+                                                payload = torch.load(
+                                                    io.BytesIO(blob),
+                                                    map_location="cpu",
+                                                    weights_only=True,
+                                                )
+                                                restored_state = state_to_device(
+                                                    payload["states"], args.device
+                                                )
+
+                                            suffix_ids = list(range(cp_idx, n))
+                                            suffix_hidden, suffix_states = run_order(
+                                                tokens, model, group, mask,
+                                                suffix_ids, restored_state,
+                                            )
+                                            suffix_q = decode(
+                                                model, suffix_hidden, loc_scale
+                                            )
+                                            return (
+                                                suffix_hidden, suffix_states,
+                                                suffix_q, suffix_ids,
+                                            )
+
+                                        (
+                                            (suffix_hidden, suffix_states,
+                                             suffix_q, suffix_ids),
+                                            recovery_seconds,
+                                        ) = timed_run(checkpoint_replay)
+
+                                        recovered_hidden = torch.cat(
+                                            [oracle_hidden[:, :cp_idx], suffix_hidden],
+                                            dim=1,
+                                        ) if cp_idx > 0 else suffix_hidden
+                                        recovered_q = torch.cat(
+                                            [oracle_q[:, :, :cp_idx, :], suffix_q],
+                                            dim=2,
+                                        ) if cp_idx > 0 else suffix_q
+
+                                        recovered_metrics = score_predictions(
+                                            recovered_q, oracle_ids, targets,
+                                            levels, args.warmup_patches,
+                                        )
+
+                                        one_checkpoint_bytes = (
+                                            len(blob) if blob is not None else 0
+                                        )
+                                        stored_count = n // interval
+                                        storage_bytes = (
+                                            one_checkpoint_bytes * stored_count
+                                        )
+                                        capture_seconds = sum(
+                                            capture_times.get(boundary, 0.0)
+                                            for boundary in range(
+                                                interval, n + 1, interval
+                                            )
+                                        )
+
+                                        emit({
+                                            **common,
+                                            "method": "checkpoint_replay",
+                                            "checkpoint_interval": interval,
+                                            "n_dropped": 0,
+                                            "replayed_patches": n - cp_idx,
+                                            **recovered_metrics,
+                                            "recovery_seconds": recovery_seconds,
+                                            "speedup_vs_full_replay": (
+                                                full_replay_seconds / recovery_seconds
+                                                if recovery_seconds > 0
+                                                else float("nan")
+                                            ),
+                                            "checkpoint_size_bytes": one_checkpoint_bytes,
+                                            "checkpoint_storage_bytes": storage_bytes,
+                                            "checkpoint_capture_seconds": capture_seconds,
+                                            "max_hidden_abs_diff": tensor_max_diff(
+                                                recovered_hidden, oracle_hidden
+                                            ),
+                                            "max_prediction_abs_diff": tensor_max_diff(
+                                                recovered_q, oracle_q
+                                            ),
+                                            "max_state_abs_diff": state_diff(
+                                                suffix_states, oracle_states
+                                            ),
+                                        })
+
+                                    print(
+                                        f"[DONE] seed={seed} rate={late_rate:.2f} "
+                                        f"delay={delay_depth} late={len(late_ids)} "
+                                        f"dropped={len(dropped_ids)}",
+                                        flush=True,
+                                    )
+
+                        record_count += 1
+                        manifest["records_completed"] = record_count
+                        manifest["rows_written"] = row_count
+                        manifest["last_record"] = record_key
+                        manifest["updated_utc"] = datetime.now(
+                            timezone.utc
+                        ).isoformat()
+                        manifest_path.write_text(
+                            json.dumps(manifest, indent=2, ensure_ascii=False),
+                            encoding="utf-8",
+                        )
+
+                        del (
+                            tokens, targets, loc_scale, levels, oracle_hidden,
+                            oracle_states, oracle_q, checkpoint_blobs,
+                            full_hidden, full_states, full_q,
+                        )
+                        gc.collect()
+                        if torch.cuda.is_available():
+                            torch.cuda.empty_cache()
+
+                    except Exception as exc:
+                        manifest["errors"] += 1
+                        error = {
+                            "record": record_key,
+                            "error": repr(exc),
+                            "traceback": traceback.format_exc(),
+                            "time_utc": datetime.now(timezone.utc).isoformat(),
+                        }
+                        with errors_path.open("a", encoding="utf-8") as stream:
+                            stream.write(json.dumps(error, ensure_ascii=False) + "\n")
+                        print(f"[ERROR] {record_key}: {exc}", flush=True)
+                        if args.stop_on_error:
+                            raise
+
+                if args.max_records > 0 and record_count >= args.max_records:
+                    break
+
+        finally:
+            if adapter is not None:
+                adapter.close()
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+    manifest["finished_utc"] = datetime.now(timezone.utc).isoformat()
+    manifest["records_completed"] = record_count
+    manifest["rows_written"] = row_count
+    manifest_path.write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    if metrics_path.exists():
+        df = pd.read_csv(metrics_path)
+        group_columns = [
+            "dataset", "method", "late_rate", "delay_depth",
+            "checkpoint_interval",
+        ]
+        metric_columns = [
+            "mae", "rmse", "mean_pinball", "coverage80", "width80",
+            "recovery_seconds", "speedup_vs_full_replay",
+            "checkpoint_storage_bytes", "max_hidden_abs_diff",
+            "max_prediction_abs_diff", "max_state_abs_diff",
+        ]
+        available = [c for c in metric_columns if c in df.columns]
+        summary = (
+            df.groupby(group_columns, dropna=False)[available]
+            .agg(["mean", "std"])
         )
+        summary.columns = [
+            f"{metric}_{stat}" for metric, stat in summary.columns
+        ]
+        summary.reset_index().to_csv(summary_path, index=False)
 
-        return hidden, states, immutable
+    print("\n========== OOS BASELINE FINISHED ==========", flush=True)
+    print("Records completed:", record_count, flush=True)
+    print("Rows written:", row_count, flush=True)
+    print("Errors:", manifest["errors"], flush=True)
+    print("Metrics:", metrics_path, flush=True)
+    print("Summary:", summary_path, flush=True)
+    print("Manifest:", manifest_path, flush=True)
 
-    # Warm-up before timing.
-    _ = run_b5()
 
-    b5_out, b5_times = measure(run_b5)
-
-    b5_hidden, b5_states, immutable = b5_out
-
-    b5_ids = list(range(LATE, n))
-    b5_q = decode(model, b5_hidden, loc_scale)
-
-    score(
-        oracle_q[:, :, LATE:, :],
-        b5_ids,
-        targets,
-        levels,
-        "B0_OVERLAP_B5",
-    )
-
-    score(
-        b5_q,
-        b5_ids,
-        targets,
-        levels,
-        "B5_RECOVERY",
-    )
-
-    print("B5 hidden difference:",
-          tensor_diff(b5_hidden, oracle[:, LATE:]))
-
-    print("B5 prediction difference:",
-          tensor_diff(b5_q, oracle_q[:, :, LATE:, :]))
-
-    print("B5 state difference:",
-          state_diff(b5_states, oracle_states))
-
-    print("Checkpoint immutable:", immutable)
-
-    # --------------------------------------------------
-    # 9. Repeated timing summary
-    # --------------------------------------------------
-
-    b4_median = statistics.median(b4_times)
-    b5_median = statistics.median(b5_times)
-
-    print("\n========== TIMING SUMMARY ==========")
-
-    print("B0 first run:", b0_seconds)
-    print("B4 times:", b4_times)
-    print("B5 times:", b5_times)
-
-    print("B4 median:", b4_median)
-    print("B5 median:", b5_median)
-
-    print("Recovery speedup:", b4_median / b5_median)
-    print(
-        "Recovery latency reduction:",
-        (1 - b5_median / b4_median) * 100,
-        "%",
-    )
-
-    print("\n========== FINAL SUMMARY ==========")
-
-    print("ACTUAL_CONTEXT_PATCHES:", n)
-    print("B2_FORECASTS:", len(b2_ids))
-    print("B5_FORECASTS:", len(b5_ids))
-    print("CHECKPOINT_BYTES:", checkpoint_bytes)
-    print("CHECKPOINT_IMMUTABLE:", immutable)
-
-    print("B4_REPLAY_MEDIAN:", b4_median)
-    print("B5_RECOVERY_MEDIAN:", b5_median)
-
-    print("B4_B5_HIDDEN_MATCH:",
-          torch.allclose(b4_hidden, oracle, rtol=0.03, atol=0.03))
-
-    print("B5_ORACLE_MATCH:",
-          torch.allclose(b5_hidden, oracle[:, LATE:], rtol=0.03, atol=0.03))
-
-    print("\nLSR_V3_FINISHED=PASS")
-
-finally:
-    checkpoint.unlink(missing_ok=True)
-
-    if adapter is not None:
-        adapter.close()
-
-    gc.collect()
-    torch.cuda.empty_cache()
+if __name__ == "__main__":
+    main()
