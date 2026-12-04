@@ -773,8 +773,9 @@ def main():
                                             levels, args.warmup_patches,
                                         )
 
+                                        sample_blob = checkpoint_blobs.get(interval)
                                         one_checkpoint_bytes = (
-                                            len(blob) if blob is not None else 0
+                                            len(sample_blob) if sample_blob is not None else 0
                                         )
                                         stored_count = n // interval
                                         storage_bytes = (
